@@ -1,0 +1,48 @@
+name: Build PES13 Arena Launcher (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build WPF x64 Release
+        shell: pwsh
+        run: |
+          msbuild .\PES13Arena.sln /restore /m /verbosity:minimal /p:Configuration=Release /p:Platform="Any CPU" /p:PlatformTarget=x64
+
+      - name: Collect portable files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem -Path .\src\PES13Arena.Launcher\bin\Release -Filter 'PES13Arena.Launcher.exe' -Recurse -File | Select-Object -First 1
+          if (-not $exe) { throw 'Build completed but PES13Arena.Launcher.exe was not found.' }
+          $portable = Join-Path $PWD 'artifacts\portable'
+          New-Item -ItemType Directory -Path $portable -Force | Out-Null
+          Get-ChildItem -Path $exe.Directory.FullName -File | Where-Object { $_.Extension -ne '.pdb' } | Copy-Item -Destination $portable -Force
+          $hash = (Get-FileHash -Path (Join-Path $portable 'PES13Arena.Launcher.exe') -Algorithm SHA256).Hash
+          "${hash}  PES13Arena.Launcher.exe" | Set-Content -Path (Join-Path $portable 'SHA256SUMS.txt') -Encoding ASCII
+          New-Item -ItemType Directory -Path .\artifacts -Force | Out-Null
+          Compress-Archive -Path (Join-Path $portable '*') -DestinationPath .\artifacts\PES13Arena-Launcher-v0.2.0-Portable.zip -Force
+
+      - name: Upload Windows EXE and portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: PES13Arena-Launcher-Windows-x64
+          path: |
+            artifacts/PES13Arena-Launcher-v0.2.0-Portable.zip
+            artifacts/portable/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
